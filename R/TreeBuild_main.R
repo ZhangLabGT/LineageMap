@@ -1,3 +1,14 @@
+stop_on_parallel_error <- function(results, context) {
+  failed <- vapply(results, inherits, logical(1), what = "try-error")
+  if (any(failed)) {
+    messages <- vapply(results[failed], function(x) {
+      condition <- attr(x, "condition")
+      if (is.null(condition)) as.character(x) else conditionMessage(condition)
+    }, character(1))
+    stop(sprintf("%s worker failure: %s", context, paste(messages, collapse = " | ")), call. = FALSE)
+  }
+}
+
 #' LineageMap main function: build tree with barcode, spatial coordinates and gene expression states
 #'
 #' @param muts lineage barcode matrix
@@ -98,11 +109,12 @@ FindBestTree <- function(muts,meta, labels, state_lineages, newick_lookup = NULL
 
 
   lambda_values <- seq(0.5, 1, length.out = n_chains)
-  results <- mclapply(
+  results <- parallel::mclapply(
     1:n_chains,
     function(chain_id) run_chain(chain_id, seeds, muts, meta, state_lineages, maxIter = maxIter,lambda_restart = lambda_values[chain_id],lambda1 = lambda1,lambda2 = lambda2,alpha = alpha),
     mc.cores = n_chains
   )
+  stop_on_parallel_error(results, "Local-search chain")
   #browser()
   # Find best chain
   best_idx <- which.max(sapply(results, function(x) x$max_likelihood))
@@ -151,7 +163,7 @@ Build_LineageMap_parallel <- function(muts, meta, state_lineages,
   dt <- returnList[[2]]
 
   # Parallelise across subgroups
-  subtree_list <- mclapply(1:nrow(dt), function(i) {
+  subtree_list <- parallel::mclapply(1:nrow(dt), function(i) {
     cellids <- unlist(dt$cells[i])
     muts_sub <- muts[cellids, ]
     meta_sub <- meta[cellids, ]
@@ -168,6 +180,7 @@ Build_LineageMap_parallel <- function(muts, meta, state_lineages,
       return(list(single = TRUE, name = dt$group_name[i], label = substr(labels_sub, 6, nchar(labels_sub))))
     }
   }, mc.cores = outer_cores)
+  stop_on_parallel_error(subtree_list, "Subtree reconstruction")
 
   # Update singletons
   for (sub in subtree_list) {
@@ -220,7 +233,7 @@ Build_LineageMap_pd <- function(muts, meta, state_lineages,
   dt <- returnList[[2]]
   #browser()
   # Parallelise across subgroups
-  subtree_list <- mclapply(1:nrow(dt), function(i) {
+  subtree_list <- parallel::mclapply(1:nrow(dt), function(i) {
     cellids <- unlist(dt$cells[i])
     muts_sub <- muts[cellids, ]
     meta_sub <- meta[cellids, ]
@@ -237,6 +250,7 @@ Build_LineageMap_pd <- function(muts, meta, state_lineages,
       return(list(single = TRUE, name = dt$group_name[i], label = labels_sub))
     }
   }, mc.cores = outer_cores)
+  stop_on_parallel_error(subtree_list, "Subtree reconstruction")
 
   # Update singletons
   for (sub in subtree_list) {
@@ -267,7 +281,7 @@ run_chain <- function(chain_id, seeds, muts_leaves, df_spatial_continuous, phyla
   # Initial likelihood evaluation
   returnlist <- LikelihoodCal_ST(
     tree, muts, df_spatial_continuous$state, phyla, loc_data,
-    lambda1 = 0, lambda2 = 0.1, alpha = 1
+    lambda1 = lambda1, lambda2 = lambda2, alpha = alpha
   )
 
   max_likelihood <- returnlist$likelihood

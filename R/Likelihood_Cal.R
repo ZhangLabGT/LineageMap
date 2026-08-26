@@ -534,7 +534,9 @@ LikelihoodCal_ST <- function(tree, muts, cell_state_labels, state_lineages, loc,
 
   # extend mutation table for internal nodes
   allele_unique <- unique(unlist(muts))
-  muts <- rbind(muts, matrix(0, length(nodes_internal), N_char))
+  muts_internal <- matrix(0, length(nodes_internal), N_char,
+                          dimnames = list(NULL, colnames(muts)))
+  muts <- rbind(muts, muts_internal)
   internal_lookup <- data.frame(node = numeric(), index = numeric())
 
   # storage for state transitions
@@ -644,12 +646,14 @@ LikelihoodCal_ST <- function(tree, muts, cell_state_labels, state_lineages, loc,
     logdet <- 2 * sum(log(diag(L)))
     return(-0.5 * (2 * log(2*pi) + logdet + quad))
   }
-
   # Upward Brownian message passing and log-likelihood accumulation
   spatial_loglik <- 0.0
 
   nodes_internal <- sort(unique(tree$edge[,1]), decreasing = TRUE)
   edge_len <- if (!is.null(tree$edge.length)) tree$edge.length else rep(1, nrow(tree$edge))
+  if (any(!is.finite(edge_len))) {
+    stop("Spatial likelihood requires finite branch lengths")
+  }
 
   for (node in nodes_internal) {
     child_rows <- tree$edge[tree$edge[,1] == node, , drop = FALSE]
